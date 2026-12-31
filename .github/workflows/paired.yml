@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: bei-114/EverDefault-Next
-          ref: 845f080457866a569e64972ae37cd07e79ec0af6
+          ref: 49a7032b3869ab5a9414924ba2598cb9ff13caa9
           path: next
           persist-credentials: false
       - uses: actions/checkout@v5
