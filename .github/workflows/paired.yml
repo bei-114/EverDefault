@@ -12,8 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         original: [main22, combined]
-    env:
-      EVERDEFAULT_RUNNER: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -34,6 +32,8 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Build both production workers and isolated probes
+        env:
+          EVERDEFAULT_RUNNER: ${{ runner.environment }}
         working-directory: next
         shell: pwsh
         run: |
@@ -46,5 +46,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet publish App/Next.App.csproj -c Release -r win-x64 --self-contained true -o artifacts/pair
       - name: Paired monitoring, independent repairs, overlap and shutdown
+        env:
+          EVERDEFAULT_RUNNER: ${{ runner.environment }}
         working-directory: next
         run: dotnet run --project Smoke/Next.Smoke.csproj -c Release --no-build -- --verify-coexistence artifacts/pair/EverDefault.Next.exe upstream/src/EverDefault.Service/bin/Release/net48/EverDefault.Service.exe integration/LegacySandbox/bin/Release/net48/EverDefault.Service.exe
