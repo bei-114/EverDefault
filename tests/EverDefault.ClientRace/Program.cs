@@ -20,6 +20,8 @@ namespace EverDefault.ClientRace
 
         private static void Main(string[] args)
         {
+            Console.InputEncoding = new UTF8Encoding(false);
+            Console.OutputEncoding = new UTF8Encoding(false);
             Check(Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted"
                && Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") == "bei-114/EverDefault"
                && Environment.GetEnvironmentVariable("GITHUB_REF_NAME") == "test/isolated-client-edits",
@@ -50,8 +52,10 @@ namespace EverDefault.ClientRace
         private static void Worker()
         {
             var pipe = new PipeClient();
+            // Redirected stdin on a UTF-8 Windows runner can start with a BOM.
+            var input = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8, true);
             string line;
-            while ((line = Console.ReadLine()) != null)
+            while ((line = input.ReadLine()) != null)
             {
                 IpcResponse result;
                 if (line == "read") result = pipe.Send(IpcProtocol.CommandGetRules);
@@ -59,7 +63,7 @@ namespace EverDefault.ClientRace
                 {
                     var change = RuleChange.Parse(Decode(line));
                     Console.WriteLine("ready");
-                    if (Console.ReadLine() != "go") return;
+                    if (input.ReadLine() != "go") return;
                     result = pipe.Send(IpcProtocol.CommandChangeRules, change);
                 }
                 Console.WriteLine(Encode(PipeJson.Serialize(result)));
