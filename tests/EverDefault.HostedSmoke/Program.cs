@@ -231,7 +231,8 @@ namespace EverDefault.HostedSmoke
             WaitFor(() => Status().LastAssociationSignalUtc != lastStatus.LastAssociationSignalUtc);
             Thread.Sleep(850);
             var reports = NewRows(lastStatus.LogLastId);
-            Require(reports.All(row => row.Result=="logged" && row.NewData == null), "Protocol declaration check must never restore");
+            Require(reports.Count==1 && reports[0].KeyPath.StartsWith(@"HKEY_USERS\" + Sid + "\\" + UrlRoot + Protocol(0) + "\\", StringComparison.OrdinalIgnoreCase)
+                    && reports.All(row => row.Result=="logged" && row.NewData == null), "Only the signalled test protocol in the correct account may be reported");
             Require(Status().FailedCount==0 && Status().BlockedCount==0, "Unexpected write or failure");
             Console.WriteLine("SMOKE {0} protocol marker noticed, declarations unavailable={1}, blocked=0 failed=0",Label,reports.Count);
         }
