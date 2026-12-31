@@ -44,6 +44,24 @@ namespace EverDefault.HostedSmoke
                         Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted" &&
                         Environment.GetEnvironmentVariable("ED_HOSTED_SERVICE_CHECK") == Tag, "Hosted VM only");
                 Require(!WindowsIdentity.GetCurrent().IsSystem, "Client must not be SYSTEM");
+                if (args[0] == "primary")
+                {
+                    Require(Environment.UserName == "ep" + Tag.Substring(0,10), "Unexpected primary identity");
+                    Seed();
+                    using (File.OpenRead(Path.Combine(Here, "primary.ready")))
+                    {
+                        foreach (var label in new[] { "fixed", "fast" })
+                        {
+                            WaitFor(() => File.Exists(Path.Combine(Here, label + ".start")),180000);
+                            Label = label;
+                            Run(args[2]);
+                            using (File.OpenRead(Path.Combine(Here, label + ".complete")))
+                                WaitFor(() => File.Exists(Path.Combine(Here, label + ".next")),30000);
+                        }
+                        WaitFor(() => File.Exists(Path.Combine(Here, "exit")),60000);
+                    }
+                    return 0;
+                }
                 if (peer)
                 {
                     Require(Environment.UserName == "ed" + Tag.Substring(0,10), "Unexpected secondary identity");
@@ -71,7 +89,7 @@ namespace EverDefault.HostedSmoke
                 if (args[0] == "seed")
                 {
                     Require(!Directory.Exists(DataPaths.Root), "Existing application data");
-                    Seed();
+                    if (args[2] == "runner") Seed();
                     var rules = new List<RuleBase>();
                     for (var i = 0; i < 6; i++)
                     {
