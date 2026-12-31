@@ -18,11 +18,18 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '9.0.x'
+      - uses: actions/checkout@v4
+        with:
+          ref: '4338ae8996eb19b9477db2bc01b0b8ae753e65c0'
+          path: baseline
+          persist-credentials: false
       - name: Temporary Windows preference round trip
         shell: pwsh
         env:
           EVERDEFAULT_HOSTED_WATCH_TEST: "1"
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires a disposable hosted runner' }
+          dotnet test baseline/tests/EverDefault.Tests -c Release --filter "FullyQualifiedName~WindowsWatchLatencyTests" --logger "console;verbosity=detailed"
+          if ($LASTEXITCODE) { throw 'Reference round trip failed' }
           dotnet test tests/EverDefault.Tests -c Release --filter "FullyQualifiedName~WindowsWatchLatencyTests" --logger "console;verbosity=detailed"
           if ($LASTEXITCODE) { throw 'Windows round trip failed' }
