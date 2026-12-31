@@ -49,4 +49,4 @@ jobs:
         env:
           EVERDEFAULT_RUNNER: ${{ runner.environment }}
         working-directory: next
-        run: dotnet run --project Smoke/Next.Smoke.csproj -c Release --no-build -- --verify-coexistence artifacts/pair/EverDefault.Next.exe upstream/src/EverDefault.Service/bin/Release/net48/EverDefault.Service.exe integration/LegacySandbox/bin/Release/net48/EverDefault.Service.exe
+        run: ../harness/tests/paired/Standard.ps1
