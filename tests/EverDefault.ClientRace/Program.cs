@@ -136,6 +136,10 @@ namespace EverDefault.ClientRace
                 Mode = RuleMode.Manual, Action = RuleAction.LogOnly, Enabled = false
             };
 
+        // The public list is sorted by priority and name, so a rename may change positions.
+        private static RuleBase ById(RuleListResult list, RuleBase target) =>
+            list.Rules.Single(r => r.Id == target.Id);
+
         private static RuleBase Rename(RuleBase rule, string name)
         {
             var edited = RuleClone.Clone(rule);
@@ -168,8 +172,8 @@ namespace EverDefault.ClientRace
                 var x = a.Read(); var y = b.Read();
                 Check(x.RulesRevision == y.RulesRevision && x.Rules.Count == 2, "Diverging drafts");
                 var nameA = "a-" + i; var nameB = "b-" + i;
-                a.Stage(Edit(x.Rules[0], nameA));
-                b.Stage(Edit(y.Rules[0], nameB));
+                a.Stage(Edit(ById(x, first), nameA));
+                b.Stage(Edit(ById(y, first), nameB));
                 var sw = Stopwatch.StartNew();
                 if (i % 2 == 0) { a.Go(); b.Go(); } else { b.Go(); a.Go(); }
                 ra = a.Result(); rb = b.Result();
@@ -178,9 +182,9 @@ namespace EverDefault.ClientRace
                 Reject(ra.Success ? rb : ra);
                 if (ra.Success) winA++;
                 var current = b.Read();
-                Check(current.Rules.Count == 2 && current.Rules[0].Id == first.Id &&
-                    current.Rules[0].Name == (ra.Success ? nameA : nameB) &&
-                    current.Rules[1].Name == second.Name, "Unexpected persisted winner");
+                Check(current.Rules.Count == 2 &&
+                    ById(current, first).Name == (ra.Success ? nameA : nameB) &&
+                    ById(current, second).Name == second.Name, "Unexpected persisted winner");
             }
             times.Sort();
             Console.WriteLine("RACE same-rule 32 rounds, 32 accepted + 32 conflicts, winner verified 32/32. A={0} B={1} pair replies median_ms={2:F2}",
@@ -189,16 +193,16 @@ namespace EverDefault.ClientRace
             for (int i = 0; i < 12; ++i)
             {
                 var x = a.Read(); var y = b.Read();
-                a.Stage(Edit(x.Rules[0], "left-" + i));
-                b.Stage(Edit(y.Rules[1], "right-" + i));
+                a.Stage(Edit(ById(x, first), "left-" + i));
+                b.Stage(Edit(ById(y, second), "right-" + i));
                 a.Go(); b.Go();
                 Accept(a.Result()); Accept(b.Result());
                 var after = b.Read();
-                Check(after.Rules[0].Name == "left-" + i && after.Rules[1].Name == "right-" + i, "Lost independent edit");
+                Check(ById(after, first).Name == "left-" + i && ById(after, second).Name == "right-" + i, "Lost independent edit");
             }
             Console.WriteLine("RACE disjoint edits 12 rounds, 24/24 committed and read back");
             var stale = a.Read();
-            var receipt = PipeJson.Deserialize<RuleChangeReceipt>(Accept(b.Send(Edit(stale.Rules[1], "winner"))).Payload);
+            var receipt = PipeJson.Deserialize<RuleChangeReceipt>(Accept(b.Send(Edit(ById(stale, second), "winner"))).Payload);
             var updated = b.Read();
             Reject(a.Send(RuleChange.Save(stale.Rules.Select(r => Rename(r, "stale")), stale.Rules)));
             Reject(a.Send(RuleChange.Delete(stale.Rules)));
@@ -206,13 +210,18 @@ namespace EverDefault.ClientRace
             Reject(a.Send(RuleChange.RunAll(Receipt(stale))));
             Check(RuleCodec.SerializeList(a.Read().Rules) == RuleCodec.SerializeList(updated.Rules),
                 "Stale batch partially applied");
-            Accept(a.Send(Edit(updated.Rules[1], "after-confirmation")));
+            Accept(a.Send(Edit(ById(updated, second), "after-confirmation")));
             Reject(b.Send(RuleChange.RunSaved(new[] { second.Id }, receipt)));
             var beforeDelete = b.Read();
-            Accept(a.Send(RuleChange.Delete(new[] { beforeDelete.Rules[0] })));
-            Reject(b.Send(Edit(beforeDelete.Rules[0], "resurrect")));
+            Accept(a.Send(RuleChange.Delete(new[] { ById(beforeDelete, first) })));
+            Reject(b.Send(Edit(ById(beforeDelete, first), "resurrect")));
             Check(b.Read().Rules.Single().Id == second.Id, "Stale edit resurrected deleted rule");
-            Accept(b.Send(RuleChange.Save(new[] { Sample("final") }, null)));
+            var final = Sample("final");
+            var skipped = Accept(b.Send(RuleChange.Save(new[] { final }, null, run: true)));
+            Check(PipeJson.Deserialize<RunNowResult>(skipped.Payload).Skipped == 1, "Disabled rule must not execute");
+            var now = a.Read();
+            Check(now.Rules.Count == 2 && ById(now, second).Name == "after-confirmation" &&
+                ById(now, final).Name == "final", "Unexpected final state");
             Console.WriteLine("RACE stale batch save/delete, selected execution, run-all, delayed apply and resurrection all rejected");
         }
     }
