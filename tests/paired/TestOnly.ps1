@@ -59,7 +59,19 @@ Update-ProbeSource $probe 'VerifyFiles(mixed);' @'
                     VerifyFiles(mixed);
 '@
 Update-ProbeSource $probe 'VerifySplit(Wait(s => s.Recent.Count > 0, "re-arm"));' @'
-                VerifySplit(Wait(s => s.Recent.Count > 0, "re-arm"));
-                Require(Read().Protection is { Armed.Length: 0 }, "Old grant came back after reactivation.");
+                // The history intentionally retains our two earlier repairs. Use a new
+                // signal and compare the count instead of requiring an empty history.
+                var reactivated = Read();
+                int repairsBefore = reactivated.Recent.Count(r => r.Repaired);
+                Require(reactivated.Protection is { Armed.Length: 0 } && reactivated.Version == version &&
+                    reactivated.SplitDefaults && reactivated.ExcludedDefaults == 6 && reactivated.Watchers == 1 &&
+                    reactivated.Monitored == 1 && reactivated.Fallback == 0 && !reactivated.ScopeBlocked,
+                    "Unexpected scope on reactivation.");
+                key.SetValue("Theme", "dark");
+                var afterSignal = Wait(s => s.Checks > reactivated.Checks && s.Recent.FirstOrDefault()?.Matches == false, "re-arm");
+                Require(afterSignal.Recent.All(r => r.RuleId == preference.Id && r.Success) &&
+                    afterSignal.Recent.Count(r => r.Repaired) == repairsBefore && afterSignal.Protection is { Armed.Length: 0 } &&
+                    (string?)key.GetValue("Theme") == "dark", "Old grant came back after reactivation.");
+                key.SetValue("Theme", "light");
                 Console.WriteLine("PAIR overlap: scope blocked, 0 watchers and grants; restart did not reinstate grant.");
 '@
