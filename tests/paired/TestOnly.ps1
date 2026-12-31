@@ -12,6 +12,7 @@ $client = 'Smoke/LegacyWorker.cs'
 Update-ProbeSource $probe 'string subKey = @"Software\" + token;' 'string subKey = @"Software\EDNLab\" + token;'
 Update-ProbeSource $probe 'Action = RuleAction.LogOnly, OnMismatch = RuleAction.LogOnly,' 'Action = RuleAction.Restore, OnMismatch = RuleAction.Restore,'
 Update-ProbeSource $probe 'string source = Export("defaults", groups);' 'string source = Export("defaults", groups, active: true);'
+Update-ProbeSource $probe 'File.Copy(Path.Combine(mixed, "rules.json"), Path.Combine(folder, "rules.json"), overwrite: true);' 'foreach (var file in files) File.Copy(Path.Combine(mixed, file), Path.Combine(folder, file), overwrite: true);'
 Update-ProbeSource $client 'bool active = repairs > 0;' @'
         bool watchOnly = !sandbox && rules.Count == 6 && rules.All(r => r is DefaultAppRule { Action: RuleAction.LogOnly, ManageOpenWith: false, ManageFileAssociation: false });
         bool active = repairs > 0;
