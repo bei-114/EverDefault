@@ -1,0 +1,28 @@
+name: Isolated Windows latency
+on:
+  push:
+    branches:
+      - test/windows-notification-latency
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Temporary Windows preference round trip
+        shell: pwsh
+        env:
+          EVERDEFAULT_HOSTED_WATCH_TEST: "1"
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires a disposable hosted runner' }
+          dotnet test tests/EverDefault.Tests -c Release --filter "FullyQualifiedName~WindowsWatchLatencyTests" --logger "console;verbosity=detailed"
+          if ($LASTEXITCODE) { throw 'Windows round trip failed' }
