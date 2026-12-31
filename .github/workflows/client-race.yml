@@ -1,0 +1,55 @@
+name: Isolated two-client rule edits
+on:
+  push:
+    branches:
+      - test/isolated-client-edits
+permissions:
+  contents: read
+jobs:
+  service:
+    if: github.repository == 'bei-114/EverDefault'
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Build service and process fixture
+        shell: pwsh
+        run: |
+          dotnet build src/EverDefault.Service -c Release -v minimal
+          if ($LASTEXITCODE) { throw 'Service build failed' }
+          dotnet build tests/EverDefault.ClientRace -c Release -v minimal
+          if ($LASTEXITCODE) { throw 'Client build failed' }
+      - name: Test two independent clients against a disposable Windows service
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
+              $env:GITHUB_REPOSITORY -ne 'bei-114/EverDefault' -or $env:GITHUB_REF_NAME -ne 'test/isolated-client-edits') { throw 'Hosted test branch only' }
+          if (Get-Service -Name EverDefault -ErrorAction SilentlyContinue) { throw 'Existing service' }
+          if (Get-Process -Name EverDefault.Service -ErrorAction SilentlyContinue) { throw 'Existing engine' }
+          if (Test-Path -LiteralPath "$env:ProgramData\EverDefault") { throw 'Existing data' }
+          $exe = (Resolve-Path 'src/EverDefault.Service/bin/Release/net48/EverDefault.Service.exe').Path
+          $probe = (Resolve-Path 'tests/EverDefault.ClientRace/bin/Release/net48/EverDefault.ClientRace.exe').Path
+          $installed = $false
+          try {
+            New-Service -Name EverDefault -BinaryPathName ('"' + $exe + '"') -StartupType Manual | Out-Null
+            $installed = $true
+            Start-Service -Name EverDefault
+            & $probe exercise
+            if ($LASTEXITCODE) { throw 'Multi-client test failed' }
+            Restart-Service -Name EverDefault
+            & $probe verify
+            if ($LASTEXITCODE) { throw 'Cold restart test failed' }
+          } finally {
+            if ($installed) {
+              Stop-Service -Name EverDefault -ErrorAction SilentlyContinue
+              Remove-Service -Name EverDefault
+              if (Get-Service -Name EverDefault -ErrorAction SilentlyContinue) { throw 'Service cleanup failed' }
+              Write-Host 'RACE test service removed'
+            }
+          }
