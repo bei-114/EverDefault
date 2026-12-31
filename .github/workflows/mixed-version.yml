@@ -1,0 +1,81 @@
+name: Mixed Windows rule clients
+on:
+  push:
+    branches: [test/mixed-version-windows-clients]
+permissions:
+  contents: read
+jobs:
+  mixed:
+    if: github.repository == 'bei-114/EverDefault'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [before, fixed]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Build exact legacy IPC and selected host
+        shell: pwsh
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git archive --format=zip --output "$env:RUNNER_TEMP/old.zip" e1846895231817807b341a400a603652b92a3383 Directory.Build.props src/EverDefault.Core src/EverDefault.Ipc src/EverDefault.Serialization
+          if ($LASTEXITCODE) { throw 'Old source archive failed' }
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP/old.zip" -DestinationPath legacy
+          if ($env:MODE -eq 'before') {
+            git archive --format=zip --output "$env:RUNNER_TEMP/base.zip" cecec370f5c1c3bc6bd9015647e0502756777d19
+            if ($LASTEXITCODE) { throw 'Original source archive failed' }
+            Expand-Archive -LiteralPath "$env:RUNNER_TEMP/base.zip" -DestinationPath baseline
+            $svc = 'baseline/src/EverDefault.Service'
+          } else {
+            $svc = 'src/EverDefault.Service'
+            dotnet test tests/EverDefault.Tests -c Release --filter "FullyQualifiedName~EverDefault.Tests.IpcAuthorizationTests|FullyQualifiedName~EverDefault.Tests.ServiceRuleChangeTests|FullyQualifiedName~EverDefault.Tests.DesktopRuleChangeTests"
+            if ($LASTEXITCODE) { throw 'Permission and revision tests failed' }
+          }
+          foreach ($project in @($svc, 'tests/EverDefault.MixedProbe', 'tests/EverDefault.LegacyProbe')) {
+            dotnet build $project -c Release -v minimal
+            if ($LASTEXITCODE) { throw "Build failed $project" }
+          }
+      - name: SCM service, two client processes and a restart
+        shell: pwsh
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
+              $env:GITHUB_REPOSITORY -ne 'bei-114/EverDefault' -or $env:GITHUB_REF_NAME -ne 'test/mixed-version-windows-clients') { throw 'Hosted test branch only' }
+          if (Get-Service -Name EverDefault -ErrorAction SilentlyContinue) { throw 'Existing service' }
+          if (Get-Process -Name EverDefault.Service -ErrorAction SilentlyContinue) { throw 'Existing process' }
+          if (Test-Path -LiteralPath "$env:ProgramData/EverDefault") { throw 'Existing data' }
+          $root = if ($env:MODE -eq 'before') { 'baseline' } else { '.' }
+          $exe = (Resolve-Path "$root/src/EverDefault.Service/bin/Release/net48/EverDefault.Service.exe").Path
+          $probe = (Resolve-Path 'tests/EverDefault.MixedProbe/bin/Release/net48/EverDefault.MixedProbe.exe').Path
+          $env:OLD_CLIENT = (Resolve-Path 'tests/EverDefault.LegacyProbe/bin/Release/net48/EverDefault.LegacyProbe.exe').Path
+          $installed = $false
+          try {
+            New-Service -Name EverDefault -BinaryPathName ('"' + $exe + '"') -StartupType Manual | Out-Null
+            $installed = $true
+            Start-Service -Name EverDefault
+            & $probe $env:MODE
+            if ($LASTEXITCODE) { throw 'Mixed run failed' }
+            if ($env:MODE -eq 'fixed') {
+              Restart-Service -Name EverDefault
+              & $probe restart
+              if ($LASTEXITCODE) { throw 'Restart check failed' }
+            }
+          } finally {
+            if ($installed) {
+              Stop-Service -Name EverDefault -ErrorAction SilentlyContinue
+              Remove-Service -Name EverDefault
+              if (Get-Service -Name EverDefault -ErrorAction SilentlyContinue) { throw 'Service cleanup failed' }
+              Write-Host 'MIXED service removed'
+            }
+          }
