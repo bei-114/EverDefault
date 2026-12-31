@@ -209,7 +209,8 @@ namespace EverDefault.Service.Modules
 
             var expectedMode = custom.MatchType != ValueMatchType.AnyChange && custom.ExpectedData != null;
             var explicitRestore = expectedMode && EffectiveAction(custom) == RuleAction.Restore
-                && (custom.MatchType == ValueMatchType.Exact || custom.MatchType == ValueMatchType.Regex);
+                && (custom.MatchType == ValueMatchType.Exact || custom.MatchType == ValueMatchType.Regex
+                    || custom.MatchType == ValueMatchType.Contains);
 
             foreach (var value in current.Values)
             {
@@ -270,28 +271,28 @@ namespace EverDefault.Service.Modules
             var kind = string.IsNullOrWhiteSpace(rule.ExpectedKind)
                 ? current.Kind ?? baseline?.ValueKind
                 : rule.ExpectedKind.Trim();
+            BaselineRecord desired = null;
             if (rule.MatchType == ValueMatchType.Exact)
             {
                 if (current.Exists && string.Equals(current.Data, rule.ExpectedData, StringComparison.Ordinal)
                     && string.Equals(current.Kind, kind, StringComparison.OrdinalIgnoreCase))
                     return true;
-                // An unknown type silently falling back to String could provoke
-                // an endless series of same-value writes on every notification.
-                if (kind != null && !string.Equals(RegistryDataConverter.ParseKind(kind).ToString(),
-                    kind, StringComparison.OrdinalIgnoreCase))
-                    return CannotRestore(rule, current, origin, "不支持的期望值类型。");
+            }
+            else if (rule.MatchType == ValueMatchType.Contains)
+            {
+                if (current.Exists && MatchesExpected(rule, current)) return true;
+                if (!current.Exists && baseline != null && (baseline.Data ?? string.Empty)
+                    .IndexOf(rule.ExpectedData, StringComparison.OrdinalIgnoreCase) >= 0)
+                    desired = baseline;
             }
             else
             {
+                bool useBaseline, canRestore;
                 try
                 {
                     if (current.Exists && SatisfiesPattern(rule, current.Data)) return true;
-                    // A pattern describes acceptable text. Prefer the last known
-                    // valid value, and never write a literal that fails its own test.
-                    if (baseline != null && SatisfiesPattern(rule, baseline.Data))
-                        return Apply(rule, rule, current, baseline, origin, reason);
-                    if (!SatisfiesPattern(rule, rule.ExpectedData))
-                        return CannotRestore(rule, current, origin, "正则表达式没有可用于还原的匹配值。");
+                    useBaseline = baseline != null && SatisfiesPattern(rule, baseline.Data);
+                    canRestore = useBaseline || SatisfiesPattern(rule, rule.ExpectedData);
                 }
                 catch (ArgumentException)
                 {
@@ -301,14 +302,40 @@ namespace EverDefault.Service.Modules
                 {
                     return CannotRestore(rule, current, origin, "正则表达式匹配超时。");
                 }
+                // A pattern describes acceptable text. Prefer the last known
+                // valid value, and never write a literal that fails its own test.
+                if (!canRestore)
+                    return CannotRestore(rule, current, origin, "正则表达式没有可用于还原的匹配值。");
+                if (useBaseline) desired = baseline;
             }
 
-            var desired = new BaselineRecord
+            desired = desired ?? new BaselineRecord
             {
                 KeyPath = current.KeyPath, ValueName = current.Name,
                 Exists = true, ValueKind = kind, Data = rule.ExpectedData
             };
+            if (!CanRoundTrip(desired.ValueKind ?? current.Kind, desired.Data))
+                return CannotRestore(rule, current, origin, "期望值类型无效或写入后文本会改变，请检查类型和数据格式。");
             return Apply(rule, rule, current, desired, origin, reason);
+        }
+
+        // For example, a DWord written as "001" is always read back as "1".
+        // Repeating that same write on every notification can never satisfy Exact.
+        private static bool CanRoundTrip(string kind, string data)
+        {
+            var type = RegistryDataConverter.ParseKind(kind);
+            if (!Enum.IsDefined(typeof(Microsoft.Win32.RegistryValueKind), type)
+                || type == Microsoft.Win32.RegistryValueKind.Unknown || type == Microsoft.Win32.RegistryValueKind.None
+                || (kind != null && !string.Equals(type.ToString(), kind, StringComparison.OrdinalIgnoreCase)))
+                return false;
+            if (type != Microsoft.Win32.RegistryValueKind.DWord && type != Microsoft.Win32.RegistryValueKind.QWord
+                && type != Microsoft.Win32.RegistryValueKind.Binary) return true;
+            try
+            {
+                var raw = RegistryDataConverter.Decode(data, type);
+                return string.Equals(RegistryDataConverter.Encode(raw, type), data, StringComparison.Ordinal);
+            }
+            catch (Exception ex) when (ex is FormatException || ex is OverflowException) { return false; }
         }
 
         private static bool SatisfiesPattern(CustomRegistryRule rule, string data)
@@ -337,9 +364,7 @@ namespace EverDefault.Service.Modules
                 case ValueMatchType.Contains:
                     return (value.Data ?? string.Empty).IndexOf(expected, StringComparison.OrdinalIgnoreCase) >= 0;
                 case ValueMatchType.Regex:
-                    return System.Text.RegularExpressions.Regex.IsMatch(
-                        value.Data ?? string.Empty, expected,
-                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    return SatisfiesPattern(rule, value.Data);
                 default:
                     return true;
             }
@@ -353,9 +378,9 @@ namespace EverDefault.Service.Modules
             ChangeOrigin origin,
             string reason)
         {
-            var action = rule.OnMismatch != RuleAction.Restore ? rule.OnMismatch : baseRule.Action;
+            var action = EffectiveAction(rule);
 
-            if (_ctx.Settings != null && !_ctx.Settings.MonitoringEnabled)
+            if (_ctx.Settings?.MonitoringEnabled == false)
                 return true;
 
             try
