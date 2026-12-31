@@ -12,6 +12,14 @@ $task=@'
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 $me = [Security.Principal.WindowsIdentity]::GetCurrent()
+$own = (Get-ItemProperty -LiteralPath ("HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + $me.User.Value) -Name ProfileImagePath).ProfileImagePath
+if (!(Split-Path $own -Leaf).StartsWith("EdLab")) { throw 'Expected a fresh local test profile' }
+$env:USERPROFILE=$own
+$env:LOCALAPPDATA=Join-Path $own 'AppData\Local'
+$env:APPDATA=Join-Path $own 'AppData\Roaming'
+$env:TEMP=Join-Path $env:LOCALAPPDATA 'Temp'
+$env:TMP=$env:TEMP
+New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
 $admin = [Security.Principal.WindowsPrincipal]::new($me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 Write-Output "Admin=$admin Interactive=$([Environment]::UserInteractive) Hosted=$env:EVERDEFAULT_RUNNER"
 if ($admin -or $me.IsSystem -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Test profile mismatch' }
