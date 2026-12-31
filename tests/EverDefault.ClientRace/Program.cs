@@ -129,7 +129,10 @@ namespace EverDefault.ClientRace
         private static RuleBase Sample(string key) =>
             new DefaultAppRule
             {
-                Name = key, Extensions = { ".edtest" + key }, ProgId = "Example.Test",
+                // Use the current grouped format. A legacy ProgId with no map would
+                // intentionally trigger migration on the next service startup.
+                Name = key, Extensions = { ".edtest" + key },
+                ProgIdMap = { { ".edtest" + key, "Example.Test." + key } },
                 Mode = RuleMode.Manual, Action = RuleAction.LogOnly, Enabled = false
             };
 
