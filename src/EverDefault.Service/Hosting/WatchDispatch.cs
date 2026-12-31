@@ -9,12 +9,14 @@ namespace EverDefault.Service.Hosting
 {
     /// <summary>
     /// One rebuild's managed notification queue. The callback receives a rule and a
-    /// handler, not a target, so all targets of the same pair share the first 500 ms
+    /// handler, not a target, so all targets of the same pair share one fixed
     /// window. No worker is occupied while the window is open.
     /// </summary>
     internal sealed class WatchDispatch : IDisposable
     {
         private const int WindowMilliseconds = 500;
+        // Read-only checks need no settling time for a follow-up write.
+        internal const int ObservationMilliseconds = 80;
         private readonly object _sync = new object();
         private readonly Dictionary<Key, Group> _groups = new Dictionary<Key, Group>();
         private readonly Action<RuleBase, IRuleModuleHandler> _changed;
@@ -75,7 +77,9 @@ namespace EverDefault.Service.Hosting
             IDisposable timer;
             try
             {
-                timer = _schedule(WindowMilliseconds, () => Elapsed(key, group, window));
+                var delay = key.Rule is DefaultAppRule && key.Rule.Action == RuleAction.LogOnly
+                    ? ObservationMilliseconds : WindowMilliseconds;
+                timer = _schedule(delay, () => Elapsed(key, group, window));
                 if (timer == null) throw new InvalidOperationException("No timer was created.");
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
