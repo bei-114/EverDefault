@@ -1,0 +1,50 @@
+name: Paired Windows workers
+on:
+  push:
+    branches: [lab/paired-workers]
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        original: [main22, combined]
+    env:
+      EVERDEFAULT_RUNNER: ${{ runner.environment }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: bei-114/EverDefault-Next
+          ref: 845f080457866a569e64972ae37cd07e79ec0af6
+          path: next
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.original == 'main22' && 'abeb0109ca4b95589fbc65716de090f917220d66' || github.sha }}
+          path: next/upstream
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build both production workers and isolated probes
+        working-directory: next
+        shell: pwsh
+        run: |
+          ../harness/tests/paired/TestOnly.ps1
+          dotnet build upstream/src/EverDefault.Service/EverDefault.Service.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build integration/LegacySandbox/LegacySandbox.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build Smoke/Next.Smoke.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet publish App/Next.App.csproj -c Release -r win-x64 --self-contained true -o artifacts/pair
+      - name: Paired monitoring, independent repairs, overlap and shutdown
+        working-directory: next
+        run: dotnet run --project Smoke/Next.Smoke.csproj -c Release --no-build -- --verify-coexistence artifacts/pair/EverDefault.Next.exe upstream/src/EverDefault.Service/bin/Release/net48/EverDefault.Service.exe integration/LegacySandbox/bin/Release/net48/EverDefault.Service.exe
